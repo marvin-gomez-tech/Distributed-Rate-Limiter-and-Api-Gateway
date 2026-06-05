@@ -31,45 +31,21 @@ class TokenBucketLimiter():
             if tokens >= 1 then
                 tokens = tokens - 1
                 redis.call('HSET', KEYS[1], "tokens", tokens, "last_refill", last_refill)
-                return 1
+                return {1, tokens, max_tokens, (1 - tokens) / refill_rate}
             else
                 redis.call('HSET', KEYS[1], "tokens", tokens, "last_refill", last_refill)
-                return 0
+                return {0, tokens, max_tokens, (1 - tokens) / refill_rate}
             end
         """
         self.script = self.redis.register_script(LUA_SCRIPT)
 
 
-    def is_allowed(self, client_id: int):
-
+    def is_allowed(self, client_id: str):
         result = self.script(keys=[f"tb:{client_id}"], args=[self.max_tokens, self.refill_rate, time.time()])
-        return result == 1
-
-    # def is_allowed(self, client_id: int):
-    # tokens, last_refill = self.redis.hmget(f"tb:{client_id}", "tokens", "last_refill")
-    # if not tokens:
-    #     tokens = self.max_tokens
-    # if not last_refill:
-    #     last_refill = time.time()
-    # tokens = float(tokens)
-    # last_refill = float(last_refill)
-    # # Calculate how much time has passed since last_refill
-    # elapsed = time.time() - last_refill 
-    # # Based on the refill rate, calculate how many new tokens to add
-    # add_tokens = self.refill_rate * elapsed
-    # # Add those tokens but cap at the max bucket size (tokens don't overflow)
-    # if add_tokens + tokens > self.max_tokens:
-    #     tokens = self.max_tokens
-    # else:
-    #     tokens += add_tokens
-    # # Update last_refill to now
-    # last_refill = time.time()
-    # if tokens >= 1:
-    #     tokens -= 1
-    #     self.redis.hset(f"tb:{client_id}", mapping={"tokens": tokens, "last_refill": last_refill})
-    #     return True
-    # # If there's at least 1 token, subtract 1 and allow the request
-    # # If there are 0 tokens, reject
-    # else:
-    #     self.redis.hset(f"tb:{client_id}", mapping={"tokens": tokens, "last_refill": last_refill})
-    #     return False
+        allowed = result[0] == 1
+        return {
+            "allowed": allowed,
+            "remaining": int(result[1]),
+            "limit": self.max_tokens,
+            "retry_after": 0 if allowed else 1 / self.refill_rate
+        }
